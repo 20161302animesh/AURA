@@ -13,7 +13,6 @@ def loader(tmp_path, monkeypatch):
     Create a BronzeLoader instance with its storage
     root redirected to a temporary directory.
     """
-    import aura.ingestion.loaders.bronze_loader as module
 
     monkeypatch.chdir(tmp_path)
 

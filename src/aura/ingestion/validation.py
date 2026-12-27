@@ -1,7 +1,6 @@
 import re
 from pathlib import Path
 
-
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
@@ -14,6 +13,8 @@ def validate_name(name: str) -> str:
 def validate_file_path(file_path: str | Path) -> Path:
     if not isinstance(file_path, (str, Path)):
         raise TypeError("file_path must be a string or Path object")
+
+    file_path = Path(file_path)
 
     if not file_path.exists():
         raise FileNotFoundError(f"Path does not exist: {file_path}")
@@ -28,6 +29,8 @@ def validate_file_path(file_path: str | Path) -> Path:
 def validate_directory_path(directory_path: str | Path) -> Path:
     if not isinstance(directory_path, (str, Path)):
         raise TypeError("file_path must be a string or Path object")
+
+    directory_path = Path(directory_path)
     
     if not directory_path.exists():
         raise FileNotFoundError(

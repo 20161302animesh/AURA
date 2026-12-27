@@ -1,6 +1,6 @@
-from aura.ingestion.models import IngestionResult, IngestionStatus
+from datetime import UTC, datetime
 
-from datetime import datetime, timezone
+from aura.ingestion.models import IngestionResult, IngestionStatus
 
 result = IngestionResult(
     ingestion_id="test-001",
@@ -10,7 +10,7 @@ result = IngestionResult(
     output_path="data/bronze/customers/test-001/",
     record_count=0,
     column_count=0,
-    started_at=datetime.now(timezone.utc)
+    started_at=datetime.now(UTC)
 )
 
 print(result.model_dump())
