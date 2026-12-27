@@ -2,15 +2,7 @@ from pathlib import Path
 import pandas as pd
 import shutil
 
-import re
-
-NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
-
-def validate_name(name: str) -> str:
-    if not isinstance(name, str) or not NAME_PATTERN.fullmatch(name):
-        raise ValueError(f"Invalid name: {name}")
-
-    return name
+from aura.ingestion.validation import validate_name
 
 class BronzeLoader:
 
