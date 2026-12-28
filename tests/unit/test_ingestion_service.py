@@ -529,6 +529,176 @@ def test_ingestion_service_supports_logger_dependency_injection(tmp_path):
 
 
 
+def test_ingestion_service_successful_json_ingestion(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.chdir(tmp_path)
+
+    source_path = tmp_path / "sales.json"
+    source_path.write_text(
+        """
+        [
+            {"product": "Laptop", "price": 50000},
+            {"product": "Phone", "price": 20000}
+        ]
+        """,
+        encoding="utf-8",
+    )
+
+    service = IngestionService()
+
+    result = service.ingest_json(
+        source_path=source_path,
+        dataset_name="sales",
+    )
+
+    assert result.status == IngestionStatus.SUCCESS
+    assert result.record_count == 2
+    assert result.column_count == 2
+
+    assert Path(result.output_path).exists()
+    assert Path(result.output_path).suffix == ".parquet"
+
+    assert (Path(result.output_path).parent / "manifest.json").exists()
+
+
+
+def test_ingestion_service_logs_json_lifecycle(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.chdir(tmp_path)
+
+    source_path = tmp_path / "sales.json"
+    source_path.write_text(
+        '[{"product": "Laptop", "price": 50000}]',
+        encoding="utf-8",
+    )
+
+    service = IngestionService()
+
+    service.ingest_json(
+        source_path=source_path,
+        dataset_name="sales",
+    )
+
+    log_path = tmp_path / "logs" / "ingestion_attempts.jsonl"
+
+    with log_path.open(encoding="utf-8") as file:
+        records = [json.loads(line) for line in file]
+
+    assert len(records) == 2
+    assert records[0]["status"] == "RUNNING"
+    assert records[1]["status"] == "SUCCESS"
+    assert records[0]["ingestion_id"] == records[1]["ingestion_id"]
+
+
+
+def test_ingestion_service_logs_json_extraction_failure(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.chdir(tmp_path)
+
+    source_path = tmp_path / "sales.json"
+    source_path.write_text(
+        '[{"product": "Laptop"}',
+        encoding="utf-8",
+    )
+
+    service = IngestionService()
+
+    with pytest.raises(ValueError):
+        service.ingest_json(
+            source_path=source_path,
+            dataset_name="sales",
+        )
+
+    log_path = tmp_path / "logs" / "ingestion_attempts.jsonl"
+
+    with log_path.open(encoding="utf-8") as file:
+        records = [json.loads(line) for line in file]
+
+    assert len(records) == 2
+    assert records[0]["status"] == "RUNNING"
+    assert records[1]["status"] == "FAILED"
+
+    failure = records[1]
+
+    assert failure["error"]["stage"] == "extraction"
+    assert failure["error"]["error_type"] == "JSONDecodeError"
+    assert failure["error"]["traceback"]
+
+
+
+def test_ingestion_service_json_manifest_metadata(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.chdir(tmp_path)
+
+    source_path = tmp_path / "sales.json"
+    source_path.write_text(
+        """
+        [
+            {"product": "Laptop", "price": 50000},
+            {"product": "Phone", "price": 20000}
+        ]
+        """,
+        encoding="utf-8",
+    )
+
+    service = IngestionService()
+
+    result = service.ingest_json(
+        source_path=source_path,
+        dataset_name="sales",
+    )
+
+    manifest_path = Path(result.output_path).parent / "manifest.json"
+
+    with manifest_path.open(encoding="utf-8") as file:
+        manifest = json.load(file)
+
+    assert manifest["dataset_name"] == "sales"
+    assert manifest["status"] == "SUCCESS"
+    assert manifest["record_count"] == 2
+    assert manifest["column_count"] == 2
+    assert manifest["source_path"] == str(source_path)
+    assert manifest["ingestion_id"] == result.ingestion_id
+
+
+
+def test_ingestion_service_accepts_json_string_path(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.chdir(tmp_path)
+
+    source_path = tmp_path / "sales.json"
+    source_path.write_text(
+        '[{"product": "Laptop", "price": 50000}]',
+        encoding="utf-8",
+    )
+
+    service = IngestionService()
+
+    result = service.ingest_json(
+        source_path="sales.json",
+        dataset_name="sales",
+    )
+
+    assert result.status == IngestionStatus.SUCCESS
+    assert result.record_count == 1
+
+
+
+
+
+
+
+
 
 
 
