@@ -7,19 +7,30 @@ from aura.ingestion.extractors.csv_extractor import CSVExtractor
 from aura.ingestion.loaders.bronze_loader import BronzeLoader
 from aura.ingestion.manifest import ManifestGenerator
 from aura.ingestion.models import IngestionResult, IngestionStatus
+from aura.ingestion.validation import validate_name
 
 
 class IngestionService:
-    def __init__(self):
-        self.extractor = CSVExtractor()
-        self.loader = BronzeLoader()
-        self.manifest_generator = ManifestGenerator()
+    def __init__(
+        self,
+        extractor: CSVExtractor | None = None,
+        loader: BronzeLoader | None = None,
+        manifest_generator: ManifestGenerator | None = None,
+    ):
+        self.extractor = extractor if extractor is not None else CSVExtractor()
+        self.loader = loader if loader is not None else BronzeLoader()
+        self.manifest_generator = (
+            manifest_generator
+            if manifest_generator is not None
+            else ManifestGenerator()
+        )
 
     def ingest_csv(
         self,
         source_path: str | Path,
         dataset_name: str
     ) -> IngestionResult:
+        dataset_name = validate_name(dataset_name)
         ingestion_id = f"ingestion_{uuid4().hex}"
 
         started_at = datetime.now(UTC)

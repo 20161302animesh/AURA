@@ -3,6 +3,9 @@ from pathlib import Path
 
 import pytest
 
+from aura.ingestion.extractors.csv_extractor import CSVExtractor
+from aura.ingestion.loaders.bronze_loader import BronzeLoader
+from aura.ingestion.manifest import ManifestGenerator
 from aura.ingestion.models import IngestionStatus
 from aura.ingestion.service import IngestionService
 
@@ -99,6 +102,15 @@ def test_ingest_csv_rejects_invalid_dataset_name(tmp_path, monkeypatch):
     )
 
     service = IngestionService()
+
+    def extraction_should_not_run(*args, **kwargs):
+        raise AssertionError("Extraction should not have started")
+
+    monkeypatch.setattr(
+        service.extractor,
+        "extract",
+        extraction_should_not_run
+    )
 
     with pytest.raises(ValueError):
         service.ingest_csv(source_path, "../customers")
@@ -243,6 +255,31 @@ def test_ingest_csv_returns_correct_metadata(tmp_path, monkeypatch):
     assert result.duration_seconds >= 0
 
 
+
+def test_ingestion_service_accepts_injected_dependencies():
+    extractor = CSVExtractor()
+    loader = BronzeLoader()
+    manifest_generator = ManifestGenerator()
+
+    service = IngestionService(
+        extractor=extractor,
+        loader=loader,
+        manifest_generator=manifest_generator,
+    )
+
+    assert service.extractor is extractor
+    assert service.loader is loader
+    assert service.manifest_generator is manifest_generator
+
+
+
+
+def test_ingestion_service_creates_default_dependencies():
+    service = IngestionService()
+
+    assert isinstance(service.extractor, CSVExtractor)
+    assert isinstance(service.loader, BronzeLoader)
+    assert isinstance(service.manifest_generator, ManifestGenerator)
 
 
 

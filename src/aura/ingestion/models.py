@@ -4,10 +4,18 @@ from enum import Enum
 from pydantic import BaseModel
 
 
-class IngestionStatus(Enum):
+class IngestionStatus(str, Enum):
     SUCCESS = "SUCCESS"
     FAILED = "FAILED"
     RUNNING = "RUNNING"
+
+
+class IngestionError(BaseModel):
+    stage: str
+    error_type: str
+    error_message: str
+    traceback: str
+
 
 class IngestionResult(BaseModel):
     ingestion_id: str
@@ -16,11 +24,13 @@ class IngestionResult(BaseModel):
     status: IngestionStatus
 
     source_path: str
-    output_path: str
+    output_path: str | None = None
 
-    record_count: int
-    column_count: int
+    record_count: int | None = None
+    column_count: int | None = None
 
-    started_at: datetime 
+    started_at: datetime
     completed_at: datetime | None = None
     duration_seconds: float | None = None
+
+    error: IngestionError | None = None
