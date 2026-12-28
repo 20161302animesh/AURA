@@ -5,6 +5,7 @@ import pytest
 
 from aura.ingestion.extractors.csv_extractor import CSVExtractor
 from aura.ingestion.loaders.bronze_loader import BronzeLoader
+from aura.ingestion.logger import IngestionLogger
 from aura.ingestion.manifest import ManifestGenerator
 from aura.ingestion.models import IngestionStatus
 from aura.ingestion.service import IngestionService
@@ -280,6 +281,251 @@ def test_ingestion_service_creates_default_dependencies():
     assert isinstance(service.extractor, CSVExtractor)
     assert isinstance(service.loader, BronzeLoader)
     assert isinstance(service.manifest_generator, ManifestGenerator)
+
+
+
+def test_ingestion_service_logs_running_and_success(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.chdir(tmp_path)
+
+    service = IngestionService()
+
+    source_path = tmp_path / "sales.csv"
+    source_path.write_text(
+        "product,amount\nLaptop,50000\nPhone,20000\n",
+        encoding="utf-8",
+    )
+
+    service.ingest_csv(
+        source_path=source_path,
+        dataset_name="sales",
+    )
+
+    log_path = tmp_path / "logs" / "ingestion_attempts.jsonl"
+
+    with log_path.open(encoding="utf-8") as file:
+        records = [json.loads(line) for line in file]
+
+    assert len(records) == 2
+    assert records[0]["status"] == "RUNNING"
+    assert records[1]["status"] == "SUCCESS"
+    assert records[0]["ingestion_id"] == records[1]["ingestion_id"]
+
+
+
+def test_ingestion_service_logs_extraction_failure(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.chdir(tmp_path)
+
+    service = IngestionService()
+
+    source_path = tmp_path / "sales.csv"
+    source_path.write_text(
+        "product,amount\nLaptop,50000\n",
+        encoding="utf-8",
+    )
+
+    def failing_extract(source_path):
+        raise ValueError("Simulated extraction failure")
+
+    monkeypatch.setattr(
+        service.extractor,
+        "extract",
+        failing_extract,
+    )
+
+    with pytest.raises(ValueError, match="Simulated extraction failure"):
+        service.ingest_csv(
+            source_path=source_path,
+            dataset_name="sales",
+        )
+
+    log_path = tmp_path / "logs" / "ingestion_attempts.jsonl"
+
+    with log_path.open(encoding="utf-8") as file:
+        records = [json.loads(line) for line in file]
+
+    assert len(records) == 2
+    assert records[0]["status"] == "RUNNING"
+    assert records[1]["status"] == "FAILED"
+
+    failure = records[1]
+
+    assert failure["error"]["stage"] == "extraction"
+    assert failure["error"]["error_type"] == "ValueError"
+    assert failure["error"]["error_message"] == (
+        "Simulated extraction failure"
+    )
+    assert "Traceback" in failure["error"]["traceback"]
+
+
+def test_ingestion_service_logs_bronze_storage_failure(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.chdir(tmp_path)
+
+    service = IngestionService()
+
+    source_path = tmp_path / "sales.csv"
+    source_path.write_text(
+        "product,amount\nLaptop,50000\n",
+        encoding="utf-8",
+    )
+
+    def failing_load(*args, **kwargs):
+        raise OSError("Simulated Bronze storage failure")
+
+    monkeypatch.setattr(
+        service.loader,
+        "load",
+        failing_load,
+    )
+
+    with pytest.raises(OSError, match="Simulated Bronze storage failure"):
+        service.ingest_csv(
+            source_path=source_path,
+            dataset_name="sales",
+        )
+
+    log_path = tmp_path / "logs" / "ingestion_attempts.jsonl"
+
+    with log_path.open(encoding="utf-8") as file:
+        records = [json.loads(line) for line in file]
+
+    failure = records[-1]
+
+    assert failure["status"] == "FAILED"
+    assert failure["error"]["stage"] == "bronze_storage"
+    assert failure["error"]["error_type"] == "OSError"
+    assert "Traceback" in failure["error"]["traceback"]
+
+
+def test_ingestion_service_logs_manifest_failure(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.chdir(tmp_path)
+
+    service = IngestionService()
+
+    source_path = tmp_path / "sales.csv"
+    source_path.write_text(
+        "product,amount\nLaptop,50000\n",
+        encoding="utf-8",
+    )
+
+    def failing_generate(*args, **kwargs):
+        raise OSError("Simulated manifest generation failure")
+
+    monkeypatch.setattr(
+        service.manifest_generator,
+        "generate",
+        failing_generate,
+    )
+
+    with pytest.raises(
+        OSError,
+        match="Simulated manifest generation failure",
+    ):
+        service.ingest_csv(
+            source_path=source_path,
+            dataset_name="sales",
+        )
+
+    log_path = tmp_path / "logs" / "ingestion_attempts.jsonl"
+
+    with log_path.open(encoding="utf-8") as file:
+        records = [json.loads(line) for line in file]
+
+    failure = records[-1]
+
+    assert failure["status"] == "FAILED"
+    assert failure["error"]["stage"] == "manifest_generation"
+    assert failure["error"]["error_type"] == "OSError"
+    assert "Traceback" in failure["error"]["traceback"]
+
+    bronze_files = list(
+        (tmp_path / "data" / "bronze" / "sales").rglob("data.parquet")
+    )
+
+    assert len(bronze_files) == 1
+
+
+
+def test_ingestion_service_logs_validation_failure(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.chdir(tmp_path)
+
+    service = IngestionService()
+
+    with pytest.raises(ValueError):
+        service.ingest_csv(
+            source_path="sales.csv",
+            dataset_name="invalid dataset name",
+        )
+
+    log_path = tmp_path / "logs" / "ingestion_attempts.jsonl"
+
+    with log_path.open(encoding="utf-8") as file:
+        records = [json.loads(line) for line in file]
+
+    assert len(records) == 2
+    assert records[0]["status"] == "RUNNING"
+    assert records[1]["status"] == "FAILED"
+
+    failure = records[1]
+
+    assert failure["error"]["stage"] == "validation"
+    assert failure["error"]["error_type"] == "ValueError"
+    assert failure["error"]["traceback"]
+
+
+
+def test_ingestion_service_surfaces_initial_logger_failure(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.chdir(tmp_path)
+
+    service = IngestionService()
+
+    def failing_log(result):
+        raise OSError("Simulated logger failure")
+
+    monkeypatch.setattr(
+        service.ingestion_logger,
+        "log",
+        failing_log,
+    )
+
+    with pytest.raises(OSError, match="Simulated logger failure"):
+        service.ingest_csv(
+            source_path="sales.csv",
+            dataset_name="sales",
+        )
+
+
+def test_ingestion_service_supports_logger_dependency_injection(tmp_path):
+    injected_logger = IngestionLogger(
+        tmp_path / "custom_ingestion_log.jsonl"
+    )
+
+    service = IngestionService(
+        ingestion_logger=injected_logger,
+    )
+
+    assert service.ingestion_logger is injected_logger
+
+    default_service = IngestionService()
+
+    assert isinstance(default_service.ingestion_logger, IngestionLogger)
 
 
 

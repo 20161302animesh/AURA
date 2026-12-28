@@ -1,12 +1,18 @@
 from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
+from traceback import format_exc
 from uuid import uuid4
 
 from aura.ingestion.extractors.csv_extractor import CSVExtractor
 from aura.ingestion.loaders.bronze_loader import BronzeLoader
+from aura.ingestion.logger import IngestionLogger
 from aura.ingestion.manifest import ManifestGenerator
-from aura.ingestion.models import IngestionResult, IngestionStatus
+from aura.ingestion.models import (
+    IngestionError,
+    IngestionResult,
+    IngestionStatus,
+)
 from aura.ingestion.validation import validate_name
 
 
@@ -16,6 +22,7 @@ class IngestionService:
         extractor: CSVExtractor | None = None,
         loader: BronzeLoader | None = None,
         manifest_generator: ManifestGenerator | None = None,
+        ingestion_logger: IngestionLogger | None = None,
     ):
         self.extractor = extractor if extractor is not None else CSVExtractor()
         self.loader = loader if loader is not None else BronzeLoader()
@@ -24,47 +31,101 @@ class IngestionService:
             if manifest_generator is not None
             else ManifestGenerator()
         )
+        self.ingestion_logger = (
+            ingestion_logger
+            if ingestion_logger is not None
+            else IngestionLogger()
+        )
 
     def ingest_csv(
         self,
         source_path: str | Path,
-        dataset_name: str
+        dataset_name: str,
     ) -> IngestionResult:
-        dataset_name = validate_name(dataset_name)
         ingestion_id = f"ingestion_{uuid4().hex}"
 
         started_at = datetime.now(UTC)
         start_counter = perf_counter()
-        df = self.extractor.extract(Path(source_path))
-        output_path = self.loader.load(
-            df=df,
-            dataset_name=dataset_name,
-            ingestion_id=ingestion_id
-        )
-
-        record_count = len(df)
-        column_count = len(df.columns)
-
-        completed_at = datetime.now(UTC)
-        duration_seconds = perf_counter() - start_counter
 
         result = IngestionResult(
             ingestion_id=ingestion_id,
             dataset_name=dataset_name,
-            status=IngestionStatus.SUCCESS,
+            status=IngestionStatus.RUNNING,
             source_path=str(source_path),
-            output_path=str(output_path),
-            record_count=record_count,
-            column_count=column_count,
             started_at=started_at,
-            completed_at=completed_at,
-            duration_seconds=duration_seconds,
         )
 
-        self.manifest_generator.generate(
-            result=result,
-            output_dir=output_path.parent
-        )
+        # Record the attempt before doing any processing.
+        self.ingestion_logger.log(result)
+
+        stage = "validation"
+        output_path = None
+        record_count = None
+        column_count = None
+
+        try:
+            dataset_name = validate_name(dataset_name)
+
+            stage = "extraction"
+            df = self.extractor.extract(Path(source_path))
+
+            record_count = len(df)
+            column_count = len(df.columns)
+
+            stage = "bronze_storage"
+            output_path = self.loader.load(
+                df=df,
+                dataset_name=dataset_name,
+                ingestion_id=ingestion_id,
+            )
+
+            stage = "manifest_generation"
+            completed_at = datetime.now(UTC)
+            duration_seconds = perf_counter() - start_counter
+
+            result = IngestionResult(
+                ingestion_id=ingestion_id,
+                dataset_name=dataset_name,
+                status=IngestionStatus.SUCCESS,
+                source_path=str(source_path),
+                output_path=str(output_path),
+                record_count=record_count,
+                column_count=column_count,
+                started_at=started_at,
+                completed_at=completed_at,
+                duration_seconds=duration_seconds,
+            )
+
+            self.manifest_generator.generate(
+                result=result,
+                output_dir=output_path.parent,
+            )
+
+        except Exception as exc:
+            failed_result = IngestionResult(
+                ingestion_id=ingestion_id,
+                dataset_name=str(dataset_name),
+                status=IngestionStatus.FAILED,
+                source_path=str(source_path),
+                output_path=str(output_path) if output_path else None,
+                record_count=record_count,
+                column_count=column_count,
+                started_at=started_at,
+                completed_at=datetime.now(UTC),
+                duration_seconds=perf_counter() - start_counter,
+                error=IngestionError(
+                    stage=stage,
+                    error_type=type(exc).__name__,
+                    error_message=str(exc),
+                    traceback=format_exc(),
+                ),
+            )
+
+            self.ingestion_logger.log(failed_result)
+            raise
+
+        # Keep final logging outside the processing try block.
+        # A logger failure must not be misclassified as a pipeline failure.
+        self.ingestion_logger.log(result)
 
         return result
-
